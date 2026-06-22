@@ -20,7 +20,9 @@ const src = await readFile(LIB, 'utf8');
 
 // ident -> codepoint, from the `static const IconData <ident> = IconData(0x..` lines.
 const identToCp = new Map();
-for (const m of src.matchAll(/static const IconData (\w+) = IconData\((0x[0-9a-fA-F]+)/g)) {
+// `\s*` (not a literal ` = `) so this matches whether the declaration is on one
+// line or wrapped onto two by `dart format`.
+for (const m of src.matchAll(/static const IconData (\w+)\s*=\s*IconData\((0x[0-9a-fA-F]+)/g)) {
   identToCp.set(m[1], parseInt(m[2], 16));
 }
 
