@@ -1,0 +1,14 @@
+# Dev-only scratch — excluded from published package
+.superpowers/
+docs/
+tool/.work/
+tool/node_modules/
+tool/package-lock.json
+
+# Build artefacts
+build/
+coverage/
+
+# Diff/proof files that may appear at root
+*.diff
+font-proof.html
