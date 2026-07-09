@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:obra_icons/obra_icons.dart';
 
 void main() => runApp(const GalleryApp());
 
+/// Root widget of the Obra Icons example gallery.
 class GalleryApp extends StatelessWidget {
+  /// Creates the gallery app.
   const GalleryApp({super.key});
 
   @override
@@ -17,7 +21,9 @@ class GalleryApp extends StatelessWidget {
   }
 }
 
+/// Searchable grid of every icon in the package.
 class GalleryPage extends StatefulWidget {
+  /// Creates the gallery page.
   const GalleryPage({super.key});
 
   @override
@@ -25,21 +31,16 @@ class GalleryPage extends StatefulWidget {
 }
 
 class _GalleryPageState extends State<GalleryPage> {
-  // Three upstream icon names are Dart reserved words; the generator
-  // (tool/generate.mjs DART_RESERVED) prefixes them with `icon_`. Keep this
-  // in sync if future regenerations rename additional reserved-word icons.
-  static const Map<String, String> _reservedRemap = {
-    'export': 'icon_export',
-    'function': 'icon_function',
-    'switch': 'icon_switch',
-  };
-
   String _query = '';
 
   @override
   Widget build(BuildContext context) {
-    final entries = ObraIcons.byName.entries
-        .where((e) => e.key.contains(_query.trim().toLowerCase()))
+    final query = _query.trim().toLowerCase();
+    // Iterate ObraIcons.all and recover each original name with nameOf — a
+    // demo of the reverse lookup. (For name-keyed iteration you can also walk
+    // ObraIcons.byName directly.)
+    final icons = ObraIcons.all
+        .where((icon) => ObraIcons.nameOf(icon)!.contains(query))
         .toList();
 
     return Scaffold(
@@ -69,30 +70,40 @@ class _GalleryPageState extends State<GalleryPage> {
           crossAxisSpacing: 8,
           childAspectRatio: 0.85,
         ),
-        itemCount: entries.length,
+        itemCount: icons.length,
         itemBuilder: (context, i) {
-          final entry = entries[i];
+          final icon = icons[i];
+          final name = ObraIcons.nameOf(icon)!;
+          // Reserved-word names need the `icon_` constant prefix; reservedRemap
+          // saves hard-coding those cases.
+          final constName =
+              ObraIcons.reservedRemap[name] ?? name.replaceAll('-', '_');
           return InkWell(
             onTap: () {
-              final name = _reservedRemap[entry.key] ?? entry.key.replaceAll('-', '_');
-              Clipboard.setData(ClipboardData(text: 'ObraIcons.$name'));
+              unawaited(
+                Clipboard.setData(ClipboardData(text: 'ObraIcons.$constName')),
+              );
               ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Copied ObraIcons.$name'),
-                    duration: const Duration(seconds: 1)),
+                SnackBar(
+                  content: Text('Copied ObraIcons.$constName'),
+                  duration: const Duration(seconds: 1),
+                ),
               );
             },
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(entry.value, size: 28),
+                Icon(icon, size: 28, semanticLabel: name),
                 const SizedBox(height: 6),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Text(entry.key,
-                      style: const TextStyle(fontSize: 10),
-                      textAlign: TextAlign.center,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis),
+                  child: Text(
+                    name,
+                    style: const TextStyle(fontSize: 10),
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ],
             ),

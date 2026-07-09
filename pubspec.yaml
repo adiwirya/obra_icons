@@ -1,9 +1,19 @@
 name: obra_icons
 description: "Obra Icons as a Flutter icon font — 1,000+ consistent UI icons usable with the native Icon() widget. MIT licensed."
-version: 1.0.0
+version: 1.1.0
 homepage: https://icons.obra.studio
 repository: https://github.com/adiwirya/obra_icons
 issue_tracker: https://github.com/adiwirya/obra_icons/issues
+
+topics:
+  - icons
+  - ui
+  - font
+  - design
+
+screenshots:
+  - description: "The Obra Icons gallery — 1,047 icons."
+    path: images/obra-preview.png
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -16,7 +26,7 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  flutter_lints: ^6.0.0
+  very_good_analysis: ^10.3.0
 
 flutter:
   fonts:

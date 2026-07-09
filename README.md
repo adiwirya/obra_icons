@@ -37,7 +37,7 @@ Add the dependency in your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  obra_icons: ^1.0.0
+  obra_icons: ^1.1.0
 ```
 
 Then fetch it:
@@ -95,8 +95,30 @@ for (final IconData iconData in ObraIcons.all) {
 | `ObraIcons.<name>` | `IconData` | A `const` icon, e.g. `ObraIcons.academic_cap`. |
 | `ObraIcons.byName` | `Map<String, IconData>` | Lookup by original kebab-case name, e.g. `'academic-cap'`. |
 | `ObraIcons.all` | `List<IconData>` | Every icon, for building pickers and galleries. |
+| `ObraIcons.names` | `List<String>` | Every original kebab-case name, in the same order as `all`. |
+| `ObraIcons.nameOf(icon)` | `String?` | Reverse lookup: the original name for an `IconData`, or `null`. |
+| `ObraIcons.byCodePoint` | `Map<int, String>` | Reverse lookup keyed by font code point. Backs `nameOf`. |
+| `ObraIcons.reservedRemap` | `Map<String, String>` | Names renamed as constants, e.g. `'export'` → `'icon_export'`. |
 | `ObraIcons.fontFamily` | `String` | The font family name (`'ObraIcons'`). |
 | `ObraIcons.fontPackage` | `String` | The owning package (`'obra_icons'`). |
+
+### Right-to-left (RTL) locales
+
+Directional icons — arrows, chevrons, carets, back/forward, log-in/out, send,
+backspace and similar — are shipped with `matchTextDirection: true`, so Flutter
+flips them automatically in RTL locales (Arabic, Hebrew, Persian, …). Icons
+whose direction is absolute rather than reading-relative (maps and turn
+indicators, text alignment, media transport, mouse buttons) are intentionally
+left unmirrored.
+
+### Tree-shaking
+
+Referencing individual constants (`ObraIcons.academic_cap`) lets Flutter
+tree-shake unused glyphs out of the bundled font in release builds. The
+collection members — `all`, `names`, `byName`, `byCodePoint` — reference
+**every** icon, which marks the whole set as used and disables that
+tree-shaking. Use them for pickers and galleries; on app screens that need only
+a handful of icons, prefer the named constants directly.
 
 > **Note:** A few upstream names are Dart reserved words and are prefixed with `icon_`
 > in the constant API (e.g. `export` → `ObraIcons.icon_export`, `function`, `switch`).

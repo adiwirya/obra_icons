@@ -1,5 +1,5 @@
 import { execSync } from 'node:child_process';
-import { mkdir, rm, readdir, writeFile, cp } from 'node:fs/promises';
+import { mkdir, rm, readdir, writeFile, readFile, cp } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,6 +18,42 @@ const DART_RESERVED = new Set([
   'external', 'factory', 'function', 'get', 'implements', 'import', 'interface',
   'late', 'library', 'mixin', 'operator', 'part', 'required', 'sealed', 'set',
   'show', 'static', 'typedef',
+]);
+
+// Icons whose direction follows the reading flow and so must flip in RTL
+// locales. Emitted with `matchTextDirection: true` so Flutter mirrors them
+// automatically (the same approach Flutter uses for its own back/forward icons).
+//
+// Curated per Material Design's bidirectionality guidance. Deliberately EXCLUDED
+// because their direction is absolute, not reading-relative:
+//   - maps / turn-by-turn:  fork-left/right, path-*-turn, road-sign-point-*,
+//     navigation-* (compass points)
+//   - text alignment/indent: align-text-*, *-indent-text, align-group-left/right
+//   - media transport:       next, previous, fast-forward*, rewind* (a timeline
+//                            runs left→right in every locale)
+//   - physical / symmetric:  mouse-left/right-click, flag-left/right,
+//                            sidebar-fill-left/right, caret-left-right
+//   - not direction-bound:   share*, rotate
+// Only names that actually exist in the build are applied; the rest are ignored.
+export const RTL_MIRROR = new Set([
+  // Plain directional arrows (incl. diagonals — the left/right component flips).
+  'arrow-left', 'arrow-right',
+  'arrow-left-down', 'arrow-left-up', 'arrow-right-down', 'arrow-right-up',
+  'arrow-leave-right',
+  // Carets / chevrons.
+  'caret-left', 'caret-left-fill', 'caret-right', 'caret-right-fill',
+  'chevron-left', 'chevron-right', 'chevron-double-left', 'chevron-double-right',
+  // Circled navigation.
+  'circle-arrow-left', 'circle-arrow-left-fill',
+  'circle-arrow-right', 'circle-arrow-right-fill',
+  'circle-back', 'circle-back-fill', 'circle-forward', 'circle-forward-fill',
+  'document-forward',
+  // Enter / authentication flow (directional arrows).
+  'enter', 'enter-right', 'log-in', 'log-out',
+  // Send (paper plane points along the reading direction).
+  'send', 'send-alt',
+  // Backspace deletes against the reading direction.
+  'backspace', 'backspace-fill',
 ]);
 
 // kebab-case upstream name -> safe snake_case Dart identifier.
@@ -105,9 +141,22 @@ async function expandStrokes() {
   console.log('Strokes expanded.');
 }
 
-// 3. Generate the TTF + codepoints map.
+// Path to the codepoint lock — the source of truth for name -> codepoint
+// assignments. Pinning these keeps an icon's codepoint stable across
+// regenerations, so published apps never silently render a different glyph
+// after upgrading. New upstream icons are appended with fresh codepoints.
+const LOCK = join(__dirname, 'codepoints.json');
+
+async function loadLock() {
+  if (!existsSync(LOCK)) return {};
+  return JSON.parse(await readFile(LOCK, 'utf8'));
+}
+
+// 3. Generate the TTF + codepoints map, pinning known icons to their locked
+//    codepoints and assigning new ones above the current maximum.
 async function buildFont() {
   await fresh(FONT_OUT);
+  const lock = await loadLock();
   // glob (used internally by fantasticon) requires forward slashes on Windows.
   const results = await generateFonts({
     name: 'ObraIcons',
@@ -117,14 +166,35 @@ async function buildFont() {
     assetTypes: ['json'],
     normalize: true,
     fontHeight: 1000,
+    // Pin existing icons; fantasticon assigns any unlisted (new) icon a free
+    // codepoint, which we then fold back into the lock below.
+    codepoints: { ...lock },
   });
   // Persist the font into the package.
   if (!existsSync(FONTS_DIR)) await mkdir(FONTS_DIR, { recursive: true });
   await cp(join(FONT_OUT, 'ObraIcons.ttf'), join(FONTS_DIR, 'ObraIcons.ttf'));
-  // Persist the codepoint map for Task 3 codegen.
-  await writeFile(join(WORK, 'codepoints.json'), JSON.stringify(results.codepoints, null, 2));
-  console.log(`Font built with ${Object.keys(results.codepoints).length} glyphs.`);
-  return results.codepoints;
+  // Fold the resulting assignment back into the lock (stable, name-sorted) and
+  // fail loudly if a previously-locked icon changed codepoint.
+  for (const [name, cp] of Object.entries(lock)) {
+    if (results.codepoints[name] !== undefined && results.codepoints[name] !== cp) {
+      throw new Error(
+        `Codepoint drift for "${name}": locked ${cp}, got ${results.codepoints[name]}.`,
+      );
+    }
+  }
+  const merged = Object.fromEntries(
+    Object.keys(results.codepoints).sort().map((k) => [k, results.codepoints[k]]),
+  );
+  await writeFile(LOCK, JSON.stringify(merged, null, 2) + '\n');
+  await writeFile(join(WORK, 'codepoints.json'), JSON.stringify(merged, null, 2));
+  console.log(`Font built with ${Object.keys(merged).length} glyphs.`);
+  return merged;
+}
+
+// Plain snake_case form of a name, before reserved-word / leading-digit fixups.
+// Used to detect which names the generator had to rename.
+function plainIdent(name) {
+  return name.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 }
 
 export async function emitDart(codepoints) {
@@ -133,17 +203,30 @@ export async function emitDart(codepoints) {
   const consts = [];
   const byName = [];
   const all = [];
+  const nameList = [];
+  const byCode = [];
+  const remap = [];
   for (const name of names) {
     let ident = toDartIdent(name);
     if (seen.has(ident)) throw new Error(`Duplicate Dart identifier: ${ident} (from ${name})`);
     seen.add(ident);
-    const hex = '0x' + codepoints[name].toString(16);
+    const code = codepoints[name];
+    const hex = '0x' + code.toString(16);
+    const mirror = RTL_MIRROR.has(name);
+    const mirrorArg = mirror ? ', matchTextDirection: true' : '';
+    const mirrorDoc = mirror
+      ? `  ///\n  /// Mirrors automatically in right-to-left locales.\n`
+      : '';
     consts.push(
       `  /// The \`${name}\` icon.\n` +
-      `  static const IconData ${ident} = IconData(${hex}, fontFamily: 'ObraIcons', fontPackage: 'obra_icons');`
+      mirrorDoc +
+      `  static const IconData ${ident} = IconData(${hex}, fontFamily: 'ObraIcons', fontPackage: 'obra_icons'${mirrorArg});`
     );
     byName.push(`    '${name}': ${ident},`);
     all.push(`    ${ident},`);
+    nameList.push(`    '${name}',`);
+    byCode.push(`    ${hex}: '${name}',`);
+    if (ident !== plainIdent(name)) remap.push(`    '${name}': '${ident}',`);
   }
   const out =
 `// GENERATED CODE - DO NOT MODIFY BY HAND
@@ -161,6 +244,15 @@ import 'package:flutter/widgets.dart';
 /// \`\`\`dart
 /// Icon(ObraIcons.academic_cap, size: 24);
 /// \`\`\`
+///
+/// ## Tree-shaking
+///
+/// Referencing individual constants (e.g. [academic_cap]) lets Flutter
+/// tree-shake unused glyphs from the bundled font in release builds. The
+/// collection members [all], [names], [byName] and [byCodePoint] reference
+/// **every** icon, which marks the whole set as used and disables that
+/// tree-shaking. Use them for icon pickers and galleries; for app screens that
+/// use a handful of icons, prefer the named constants directly.
 class ObraIcons {
   ObraIcons._();
 
@@ -173,17 +265,58 @@ class ObraIcons {
 ${consts.join('\n')}
 
   /// Resolve an icon by its original Obra (kebab-case) name.
+  ///
+  /// Keys are the upstream names, e.g. \`byName['academic-cap']\`. Referencing
+  /// this map disables icon tree-shaking (see the class docs).
   static const Map<String, IconData> byName = <String, IconData>{
 ${byName.join('\n')}
   };
 
   /// All ${names.length} icons, for building pickers and galleries.
+  ///
+  /// Referencing this list disables icon tree-shaking (see the class docs).
   static const List<IconData> all = <IconData>[
 ${all.join('\n')}
   ];
+
+  /// The original Obra (kebab-case) names of every icon, in the same order as
+  /// [all].
+  ///
+  /// Referencing this list disables icon tree-shaking (see the class docs).
+  static const List<String> names = <String>[
+${nameList.join('\n')}
+  ];
+
+  /// Reverse lookup from an icon's font code point to its original
+  /// (kebab-case) name. Backs [nameOf].
+  static const Map<int, String> byCodePoint = <int, String>{
+${byCode.join('\n')}
+  };
+
+  /// The original Obra (kebab-case) name for [icon], or \`null\` if [icon] is
+  /// not part of this set.
+  ///
+  /// \`\`\`dart
+  /// ObraIcons.nameOf(ObraIcons.academic_cap); // 'academic-cap'
+  /// \`\`\`
+  static String? nameOf(IconData icon) => byCodePoint[icon.codePoint];
+
+  /// Upstream names that are Dart reserved words or otherwise invalid as
+  /// identifiers, mapped to the constant name used in this class
+  /// (e.g. \`'export'\` -> \`'icon_export'\`). Their original names are unchanged
+  /// in [byName], [names] and [nameOf].
+  ///
+  /// Use this when building a picker from raw upstream names so you do not have
+  /// to hard-code the renamed cases.
+  static const Map<String, String> reservedRemap = <String, String>{
+${remap.join('\n')}
+  };
 }
 `;
   await writeFile(join(ROOT, 'lib', 'obra_icons.dart'), out);
+  // The tall-style formatter (Dart >=3.7) adds the trailing commas that the
+  // very_good_analysis lint set requires, so the emitted file is lint-clean.
+  execSync(`dart format "${join(ROOT, 'lib', 'obra_icons.dart')}"`, { stdio: 'inherit', shell: true });
   console.log(`Emitted lib/obra_icons.dart with ${names.length} icons.`);
 }
 

@@ -1,4 +1,4 @@
-package com.example.obra_icons_example
+package com.adiwirya.obra_icons_example
 
 import io.flutter.embedding.android.FlutterActivity
 
